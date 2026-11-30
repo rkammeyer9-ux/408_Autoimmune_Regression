@@ -1,0 +1,574 @@
+---
+title: "Autoimmune Regression Project Code"
+author: "Rachel Kammeyer"
+date: "2026-11-23"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyr)
+library(ggplot2)
+library(dplyr)
+library(skimr)
+```
+
+Import the data
+```{r}
+#data<-read.csv("/Users/rachelparks/Documents/Data/Autoimmune_Disorder_10k_with_All_Disorders.csv")
+data <- read.csv(file.choose())
+```
+
+# EDA
+
+Dimension and structure of the data. Diagnosis categories.
+```{r}
+dim(data)
+str(data)
+summary(data$Diagnosis)
+sort(table(data$Diagnosis), decreasing = TRUE)
+```
+
+## Age and gender
+```{r}
+ggplot(data, aes(x=Gender))+geom_bar(fill="springgreen4", width=0.75)+theme_minimal()
+ggplot(data, aes(x = Age)) +geom_histogram(binwidth = 7.5, boundary = 0, fill = "springgreen3", color = "white") + theme_minimal()
+```
+
+
+Seperate CBC variables
+```{r}
+cbc_vars <- c(
+  "WBC_Count",
+  "RBC_Count",
+  "Hemoglobin",
+  "Hematocrit",
+  "PLT_Count",
+  "MCV",
+  "MCH",
+  "MCHC",
+  "RDW",
+  "MPV",
+  "Reticulocyte_Count",
+  "Neutrophils",
+  "Lymphocytes",
+  "Monocytes",
+  "Eosinophils",
+  "Basophils"
+)
+```
+
+## Boxplots of disease vs. normal for CBC
+
+```{r}
+cbc_data <- data %>%
+  mutate(Diagnosis = ifelse(Diagnosis == "Normal", "Normal", "Disease")) %>%
+  select(Diagnosis, all_of(cbc_vars))
+
+cbc_long <- cbc_data %>%
+  pivot_longer(
+    cols = -Diagnosis,
+    names_to = "var",
+    values_to = "values"
+  )
+
+ggplot(cbc_long, aes(x = Diagnosis, y = values, fill = Diagnosis)) +
+  geom_boxplot() +
+  facet_wrap(~var, scales = "free_y") +
+  labs(title = "CBC: Disease vs. Normal")+ theme_minimal()
+```
+## CRP
+```{r}
+dis_vs_norm <- data %>% 
+  mutate(Diagnosis = ifelse(Diagnosis == "Normal", "Normal", "Disease"))
+
+ggplot(dis_vs_norm, aes(x = Diagnosis, y = CRP)) + geom_boxplot(color="purple", fill="skyblue") +
+  labs(title = "CRP: Disease vs. Normal", y = "CRP") + 
+  stat_summary(
+    fun=median,
+    geom="text",
+    aes(label=round(after_stat(y),2),
+        vjust = 1
+  ))
+```
+
+## Seronegativity exploration for RA
+```{r}
+ra<-data %>%
+  filter(Diagnosis == "Rheumatoid arthritis") %>%
+  mutate(Diagnosis = "Rheumatoid arthritis")
+table(ra$Rheumatoid.factor)
+table(ra$ACPA)
+
+seronegative<- ra %>% filter(Rheumatoid.factor==0 & ACPA==0)
+dim(ra)
+dim(seronegative)
+```
+Explore symptoms
+```{r}
+symptom_vars <- c(
+  "Brittle.hair.or.hair.loss",
+  "Dizziness",
+  "Dry.eyes.and.or.mouth",
+  "Fatigue.or.chronic.tiredness",
+  "General..unwell..feeling",
+  "Joint.pain",
+  "Low.grade.fever",
+  "Rashes.and.skin.lesions",
+  "Stiffness.in.the.joints",
+  "Weight.loss"
+)
+```
+
+## Symptom heat maps
+```{r}
+# symptom heat map
+symptoms<- colSums(data[symptom_vars]==1, na.rm=TRUE)/nrow(data)*100
+symptom_df<- data.frame(Symptom=names(symptoms), Count=as.numeric(symptoms))
+
+ggplot(symptom_df, aes(x = "Symptoms", y = reorder(Symptom, Count),fill = Count)) +
+  geom_tile() +
+  geom_text(aes(label = paste0(round(Count, 1), "%")), color = "black") + scale_fill_gradient(low = "lavender", high = "purple") +
+  theme_minimal() +labs(title = "Symptom Prevalence Heatmap", fill = "Patients (%)")
+
+#number of patients with Normal and symptoms
+normal <- data[data$Diagnosis == "Normal", ]
+has_symptom <- rowSums(normal[, symptom_vars] == 1, na.rm = TRUE) > 0
+
+sum(has_symptom)
+
+# heat map of RA symptoms
+symptoms_ra<- colSums(ra[symptom_vars]==1, na.rm=TRUE)/nrow(ra)*100
+symptom_df_ra<- data.frame(Symptom=names(symptoms_ra), Count=as.numeric(symptoms_ra))
+
+ggplot(symptom_df_ra, aes(x = "Symptoms", y = reorder(Symptom, Count),fill = Count)) +
+  geom_tile() +
+  geom_text(aes(label = paste0(round(Count, 1), "%")), color = "black") + scale_fill_gradient(low = "lavender", high = "purple") +
+  theme_minimal() +labs(title = "Symptom Prevalence Heatmap", fill = "Patients (%)")
+
+```
+
+## VIF for CBC
+```{r}
+cbc<-data[, cbc_vars]
+round(diag(solve(cor(cbc))),2)
+```
+
+
+## Binary blood tests
+```{r}
+normal <- dis_vs_norm %>%
+  filter(Diagnosis == "Normal") %>%
+  select(-Diagnosis, -Patient_ID)
+names(which(sapply(normal, function(x) all(x == 0, na.rm = FALSE))))
+```
+## distribution of binary tests
+```{r binary blood tests, fig.height=6}
+disease <- dis_vs_norm[dis_vs_norm$Diagnosis == "Disease", ]
+binary <- disease[, c(46:79)]
+
+binary_long <- binary %>%
+  pivot_longer(cols = everything(), names_to = "test", values_to = "result")
+
+binary_long %>%
+  group_by(test) %>% summarise( percent = mean(result == 1, na.rm=TRUE) * 100) %>%
+  ggplot(aes(x = reorder(test, percent),
+             y = percent)) +
+  geom_col(fill = "slateblue2") +
+  coord_flip() +
+  labs(
+    title = "Autoimmune Tests for Disease Group",
+    x = "Test",
+    y = "Percent Positive"
+  ) +
+  theme_minimal()
+```
+## positive tests for normal vs. disease
+```{r}
+binary <- dis_vs_norm[, 46:79] #select binary tests
+
+dis_vs_norm$positive <- rowSums(binary == 1, na.rm = TRUE)
+
+ggplot(dis_vs_norm, aes(x = positive, fill = Diagnosis)) + geom_bar(position = "dodge") + labs( title = "Number of Positive Autoimmune Tests",x = "Number of Positive Tests", y = "Number of Patients", fill = "Diagnosis") + theme_minimal()
+```
+
+# Data Cleaning
+
+```{r}
+library(skimr)
+skim(data)
+```
+
+Which group has NA for missing variables
+```{r}
+na_vars <- c(
+  "Anti.dsDNA",
+  "Rheumatoid.factor",
+  "ACPA",
+  "Anti.TPO",
+  "Anti.Tg",
+  "Anti.SMA"
+)
+
+dis_vs_norm %>%group_by(Diagnosis) %>%
+  summarise(across(all_of(na_vars), ~ sum(is.na(.x))), .groups = "drop")
+```
+
+Overlapping variables
+```{r}
+table(data$Anti.dsDNA, data$Anti_dsDNA, useNA = "ifany")
+table(data$Anti.Sm, data$Anti_Sm)
+table(data$Anti_tTG, data$Anti_tissue_transglutaminase, data$Anti.Tg)
+table(data$Anti.SMA, data$ASMA, useNA = "ifany")
+```
+## test distributions for duplicate + missing variables
+
+```{r}
+dis_vs_norm <- data %>% 
+  mutate(Diagnosis = ifelse(Diagnosis == "Normal", "Normal", "Disease"))
+disease <- dis_vs_norm[dis_vs_norm$Diagnosis == "Disease", ]
+qc <- disease[, c("Anti.dsDNA","Anti_dsDNA","Anti.Sm","Anti_Sm","Anti_tTG","Anti_tissue_transglutaminase","Anti.SMA","ASMA","Rheumatoid.factor","ACPA","Anti.TPO","Anti.Tg")]
+
+qc_long <- qc %>%
+  pivot_longer(cols = everything(), names_to = "test", values_to = "result")
+
+qc_long %>%
+  group_by(test) %>% summarise( percent = mean(result == 1, na.rm=TRUE) * 100) %>%
+  ggplot(aes(x = reorder(test, percent),
+             y = percent)) + geom_col(fill = "slateblue2") +
+  coord_flip() +labs(
+    title = "Autoimmune Tests for Disease Group", x = "Test", y = "Percent Positive") + theme_minimal()
+```
+
+# Data cleaning
+
+```{r}
+cleaning <- data %>% 
+  mutate(Diagnosis = ifelse(Diagnosis == "Normal", "Normal", "Disease"))
+
+clean <- cleaning[, !names(data) %in% c(
+  "Anti.dsDNA", "Anti.Sm", "Rheumatoid.factor", "ACPA",
+  "Anti.TPO", "Anti.Tg", "Anti.SMA", "Anti_TtG",
+  "Patient_ID"
+)]
+```
+
+Binary vars which are negative for all in normal group
+```{r}
+binary_vars <- names(clean)[sapply(clean, function(x) {
+  length(unique(na.omit(x))) <= 2 })] #binary variables
+
+# zero for all normal patients
+zero_vars <- sapply(clean[, binary_vars, drop = FALSE], function(x) {
+  all(x[clean$Diagnosis == "Normal"] == 0)})
+names(zero_vars[zero_vars])
+```
+
+```{r}
+model1data <- clean[, !names(clean) %in% names(zero_vars[zero_vars])]
+model1data<-model1data %>% dplyr::select(-Sickness_Duration_Months) #only the disease group will have a sickness duration
+names(model1data)
+```
+Summary statistics after cleaning:
+
+```{r}
+summary(model1data[, c("CRP", "ESR", "Age")])
+by(model1data[, c("CRP", "ESR", "Age")], model1data$Diagnosis, summary)
+```
+
+# Model 1: Logistic Regression
+
+Create training and test data
+
+```{r}
+library(caret)
+library(glmnet)
+
+set.seed(9)
+Train <- createDataPartition(model1data$Diagnosis, p = 0.8, list = FALSE) #80% training
+Train <- as.vector(Train)
+
+training <- model1data[Train, ]
+testing <- model1data[-Train, ]
+
+x_train <- model.matrix(Diagnosis ~ ., data = training)[, -1] #training x
+x_test <- model.matrix(Diagnosis ~ ., data = testing)[, -1] #testing x
+
+y_train <- ifelse(training$Diagnosis == "Disease", 1, 0) #training y
+y_test <- ifelse(testing$Diagnosis == "Disease", 1, 0) #training x
+
+sum(y_test)/length(y_test)
+sum(y_train)/length(y_train)
+10000/12500
+```
+
+## Elastic net with 10-fold cross-validation
+
+```{r}
+# 10-fold CV (elastic net) on training data
+set.seed(11)
+folds <- sample(rep(1:10, length.out=nrow(x_train)))
+cvenet <- cv.glmnet( x_train, y_train, alpha = 0.5, family = "binomial", foldid = folds, standardize = TRUE)
+enet<-glmnet(x_train, y_train, alpha = 0.5, family = "binomial", foldid=folds, standardize = TRUE)
+plot(enet)
+plot(cvenet)
+```
+
+Lambda min and 1se
+```{r}
+cvenet$lambda.min
+cvenet$lambda.1se
+```
+Coefficients at lambda min and 1se
+```{r}
+coef(cvenet, s = "lambda.min")
+
+coef(cvenet, s = "lambda.1se")
+```
+# Evaluate model
+
+```{r}
+#Predict results 
+pred <- predict(cvenet, newx = x_test, s = "lambda.1se", type = "response") 
+#classify predictions
+results <- ifelse(pred > 0.5, 1, 0) 
+answers<- y_test
+
+# Calculate misclassification error and accuracy
+misClasificError <- mean(answers != results)
+
+#Accuracy 
+accuracy <- table(results, answers)
+acc_rate<-sum(diag(accuracy)) / sum(accuracy)
+
+acc_rate
+misClasificError
+accuracy
+```
+## Confusion matrix
+
+```{r}
+library(ggplot2)
+cm <- as.data.frame(accuracy)
+
+ggplot(cm, aes(x = answers, y = results, fill = Freq)) + geom_tile() + geom_text(aes(label = Freq), size = 5) +
+  scale_fill_gradient(low = "lavender", high = "purple") +
+  labs( title = "Confusion Matrix", subtitle = paste0("Accuracy: ", acc_rate * 100, "% | Error: ", misClasificError * 100, "%")) +
+  theme_minimal()
+```
+
+# Logistic regression
+
+```{r}
+training$Diagnosis <- ifelse(training$Diagnosis == "Disease", 1, 0)
+testing$Diagnosis <- ifelse(testing$Diagnosis == "Disease", 1, 0)
+model1 <- glm(Diagnosis ~ Age + RBC_Count + Hemoglobin + Hematocrit + MCH + 
+    MCHC + RDW + Reticulocyte_Count + Neutrophils + Monocytes + 
+    Eosinophils + Basophils + Esbach + MBL_Level + ESR + C3 + 
+    C4 + CRP, family = binomial(logit), data = training, maxit=50)
+summary(model1)
+```
+
+## Goodness of fit test.
+
+Hosmer Lemeshow Test
+
+H0: the logistic regression model is a good fit
+```{r}
+#install.packages("ResourceSelection")
+library(ResourceSelection)
+hoslem.test(training$Diagnosis,model1$fitted.values)
+```
+
+Half Normal Probability Plot
+```{r}
+library(faraway)
+halfnorm(residuals(model1,type="deviance"),main="Half Normal Probability Plot of Deviance Residuals")
+```
+With simulated envelope
+```{r warning=FALSE}
+library(hnp)
+hnp(model1,main= "Half Normal Probability Plot with Simulated Envelope")
+```
+ # Model 2: Predict CRP
+ 
+Remove diagnosis
+```{r}
+model2data <- model1data[,-3]
+```
+
+ Create 80/20 test split
+ 
+```{r}
+set.seed(10)
+Train2 <- createDataPartition(model2data$CRP, p = 0.8, list = FALSE) #80% training 
+Train2 <- as.vector(Train2)
+
+training2<-model2data[Train2, ]
+testing2 <- model2data[-Train2, ]
+
+x_train2 <- model.matrix(CRP ~ ., data = training2)[, -1] #training x
+x_test2 <- model.matrix(CRP ~ ., data = testing2)[, -1] #testing x
+
+y_train2 <- training2$CRP #training y
+y_test2 <- testing2$CRP #training x
+```
+ 
+
+Elastic net variable selection
+```{r}
+# 10-fold CV (elastic net) on training data
+set.seed(10)
+folds2 <- sample(rep(1:10, length.out=nrow(x_train2)))
+cvenet2<- cv.glmnet(x_train2, y_train2, alpha = 0.5, foldid = folds2, standardize = TRUE)
+enet2 <- glmnet(x_train2, y_train2, alpha = 0.5, foldid=folds2, standardize=TRUE)
+plot(cvenet2)
+plot(enet2)
+```
+
+```{r}
+-log(cvenet2$lambda.min)
+-log(cvenet2$lambda.1se)
+```
+Coefficients at lambda min and 1se
+```{r}
+coef(cvenet2, s="lambda.min")
+```
+
+```{r}
+coef(cvenet2, s="lambda.1se")
+```
+
+## Linear regression model
+
+```{r}
+coef2 <- coef(cvenet2, s = "lambda.1se")
+predictors2 <- rownames(coef2)[as.vector(coef2 != 0)]
+predictors2 <- setdiff(predictors2, "(Intercept)")
+
+model2lm<-training2[, c("CRP", predictors2)]
+
+model2 <- lm(CRP ~ ., data = model2lm)
+summary(model2)
+```
+## Diagnostic plots
+
+```{r}
+plot(model2)
+```
+ 
+## crPlots
+
+```{r}
+library(car)
+crPlots(model2)
+```
+
+test homoscedasticity
+```{r}
+library(lmtest)
+bptest(model2)
+```
+Homoscedasticity is not met. 
+
+
+```{r}
+#Predict results 
+pred2 <- predict(cvenet2, newx = x_test2, s = "lambda.1se", type = "response") 
+#classify predictions
+results2 <- ifelse(pred2 > 0.5, 1, 0) 
+answers2<- y_test2
+
+# Calculate prediction errors
+RMSE2 <- sqrt(mean((answers2 - pred2)^2))
+MAE2 <- mean(abs(answers2 - pred2))
+
+# Calculate test R-squared
+R_squared2 <- 1 - sum((answers2 - pred2)^2) /
+  sum((answers2 - mean(answers2))^2)
+
+RMSE2
+MAE2
+R_squared2
+```
+
+Test and training r-squared are close. 
+
+```{r}
+plot(y_test2, pred2, xlab = "True CRP", ylab = "Predicted CRP", main = "Actual vs. Predicted CRP")
+abline(0, 1, col = "red", lwd = 2)
+```
+Check diagnostics for keeping disease 
+```{r}
+model3data <- model1data
+model3data$Diagnosis <- relevel(factor(model3data$Diagnosis), ref = "Normal")
+
+set.seed(10)
+Train3 <- createDataPartition(model3data$CRP, p = 0.8, list = FALSE) #80% training 
+Train3 <- as.vector(Train3)
+
+training3<-model3data[Train3, ]
+testing3 <- model3data[-Train3, ]
+
+x_train3 <- model.matrix(CRP ~ ., data = training3)[, -1] #training x
+x_test3 <- model.matrix(CRP ~ ., data = testing3)[, -1] #testing x
+
+y_train3 <- training3$CRP #training y
+y_test3 <- testing3$CRP #training x
+
+folds3 <- sample(rep(1:10, length.out=nrow(x_train3)))
+cvenet3<- cv.glmnet(x_train3, y_train3, alpha = 0.5, foldid = folds2, standardize = TRUE)
+
+model3 <- lm(CRP ~ Diagnosis + RBC_Count + Hemoglobin + Hematocrit + ESR, data = training3)
+summary(model3)
+
+plot(model3)
+```
+Actual vs. predicted
+```{r}
+pred3 <- predict(cvenet3, newx = x_test3, s = "lambda.1se", type = "response") 
+
+plot(y_test3, pred3, xlab = "True CRP", ylab = "Predicted CRP", main = "Actual vs. Predicted CRP")
+abline(0, 1, col = "red", lwd = 2)
+```
+
+Retain all cleaned variables
+```{r}
+model4data <- clean
+model4data$Diagnosis <- relevel(factor(model4data$Diagnosis), ref = "Normal")
+
+set.seed(10)
+Train4 <- createDataPartition(model4data$CRP, p = 0.8, list = FALSE) #80% training 
+Train4 <- as.vector(Train4)
+
+training4<-model4data[Train4, ]
+testing4 <- model4data[-Train4, ]
+
+x_train4 <- model.matrix(CRP ~ ., data = training4)[, -1] #training x
+x_test4 <- model.matrix(CRP ~ ., data = testing4)[, -1] #testing x
+
+y_train4 <- training4$CRP #training y
+y_test4 <- testing4$CRP #training x
+
+folds4 <- sample(rep(1:10, length.out=nrow(x_train4)))
+cvenet4<- cv.glmnet(x_train4, y_train4, alpha = 0.5, foldid = folds2, standardize = TRUE)
+
+model4 <- lm(CRP ~ Diagnosis + RBC_Count + Hemoglobin + Hematocrit + ESR, data = training4)
+summary(model4)
+
+plot(model4)
+```
+Prediction plot
+```{r}
+pred4 <- predict(cvenet4, newx = x_test4, s = "lambda.1se", type = "response") 
+
+plot(y_test4, pred4, xlab = "True CRP", ylab = "Predicted CRP", main = "Actual vs. Predicted CRP")
+abline(0, 1, col = "red", lwd = 2)
+```
+
+
+
+
